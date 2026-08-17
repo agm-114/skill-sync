@@ -1,13 +1,15 @@
 ---
 name: ast-grep
-description: Use ast-grep (`sg`/`ast-grep`) for structural code search, AST-aware refactors, safe code rewrites, custom lint rules, and large-scale migrations. Trigger when plain text search is too brittle, when matching code syntax across JavaScript, TypeScript, Python, Rust, Go, Java, C/C++, CSS, HTML, YAML, or other tree-sitter-backed languages, or when the user asks to find, replace, scan, verify, or codemod code by syntax shape.
+description: Use ast-grep (`sg`/`ast-grep`) for structural code search, AST-aware refactors, safe code rewrites, custom lint rules, and large-scale migrations. Trigger when the target syntax shape is known and plain text search is too brittle, or when the user asks to find, replace, verify, or codemod code structurally across tree-sitter-backed languages. Prefer file/text search for cold repository discovery, cross-file relationships, and configuration references before narrowing with ast-grep.
 ---
 
 # ast-grep
 
+Created by Codex.
+
 ## Quick Start
 
-Prefer ast-grep when the task depends on code structure rather than exact text. Use `rg` first for simple filename or text discovery, then use ast-grep once the target pattern is known.
+Use `rg` first to discover filenames, vocabulary, configuration references, and representative code. Use ast-grep after the target syntax shape is known. Read the matched code afterward when runtime behavior, lifecycle, or cross-file relationships matter.
 
 Check availability:
 
@@ -37,8 +39,43 @@ Common flags:
 - `--lang` / `-l`: language such as `ts`, `tsx`, `js`, `py`, `rs`, `go`, `java`, `c`, `cpp`, `css`, `html`, or `yaml`.
 - `--rewrite` / `-r`: replacement pattern.
 - `--interactive` / `-i`: review replacements interactively.
+- `--files-with-matches`: return only matching paths.
+- `--json=compact`: return stable machine-readable matches for counting or automation.
+- `--inspect summary`: report which files were scanned or skipped.
+- `--globs`: include or exclude paths explicitly.
 
 Pattern metavariables use `$NAME` for a single AST node and `$$$NAME` for a variadic capture. Use uppercase names for captures.
+
+## Prevent False Negatives
+
+Do not treat zero matches as proof of absence until both file coverage and query parsing have been checked.
+
+Audit ignored or hidden inputs when generated code, caches, vendored sources, or decompiled files are in scope:
+
+```bash
+sg run -p '$SENSOR.SetTargetedObject($TARGET)' -l csharp --inspect summary path
+sg run -p '$SENSOR.SetTargetedObject($TARGET)' -l csharp --no-ignore hidden --no-ignore vcs path
+```
+
+Only lift ignore rules for paths the user placed in scope.
+
+Inspect how a pattern parses when an obvious match is missing:
+
+```bash
+sg run -p 'private SomeType[] $FIELD;' -l csharp --debug-query=ast path
+```
+
+A snippet can parse as the wrong construct. For example, a bare C# field declaration parses as a local declaration. Embed it in the smallest valid context and select the intended node:
+
+```bash
+sg run -l csharp \
+  -p 'class C { [SerializeField] private SomeType[] µFIELD; }' \
+  --selector field_declaration path
+```
+
+Use `µNAME` when a grammar rejects `$NAME` in an identifier position. Include required attributes or modifiers in a one-off contextual pattern; use a YAML rule with relational constraints when those details should vary. Read `references/rules.md` for that workflow.
+
+Prefer `--json=compact` or `--files-with-matches` over parsing human-formatted terminal output.
 
 ## Rewrites
 
@@ -66,12 +103,18 @@ Read `references/rules.md` before creating a non-trivial rule.
 
 ## Workflow
 
-1. Identify representative files and language.
-2. Draft the smallest pattern that matches the target syntax.
-3. Run ast-grep read-only and inspect matches.
-4. Add constraints or a YAML rule if the pattern overmatches.
-5. For rewrites, apply interactively or review diffs before finalizing.
-6. Run formatting, tests, or type checks that are appropriate for the repo.
+1. Discover candidate files and terminology with `rg` or the repository's file-search tools.
+2. Read representative positive and negative examples and identify the language and exact syntax shape.
+3. Draft the smallest read-only pattern and constrain its paths.
+4. Audit file coverage with `--inspect summary`; audit the query with `--debug-query=ast` when matches are missing.
+5. Inspect matches and nearby code. Use a contextual pattern, selector, or YAML rule when a simple snippet is ambiguous.
+6. For automation, collect stable results with `--json=compact` or `--files-with-matches`.
+7. For rewrites, apply interactively or inspect the diff before finalizing.
+8. Run the repository's formatter and relevant tests or type checks.
+
+## Evidence Limits
+
+Ast-grep proves that syntax shapes exist; it does not prove runtime semantics. It does not automatically follow call graphs, serialized references, or relationships across code and configuration files. Use text search and targeted reads for those evidence chains. YAML matching is useful when YAML node structure matters, but plain search is often better for opaque IDs, prefab paths, and cross-file references.
 
 ## Safety
 
